@@ -89,6 +89,20 @@ def caminho_bin(args):
     return os.path.join(args.workspace, args.projeto, args.config, args.projeto + ".bin")
 
 
+def caminho_ascii_windows(caminho):
+    """Forma curta 8.3, usada porque o CubeProgrammer rejeita caminhos com acentos."""
+    if os.name != "nt":
+        return caminho
+    import ctypes
+    tamanho = ctypes.windll.kernel32.GetShortPathNameW(caminho, None, 0)
+    if not tamanho:
+        return caminho
+    buffer = ctypes.create_unicode_buffer(tamanho)
+    if not ctypes.windll.kernel32.GetShortPathNameW(caminho, buffer, tamanho):
+        return caminho
+    return buffer.value
+
+
 # ---------------------------------------------------------------- gravação (DFU)
 
 def programmer(*params, mostrar=False):
@@ -139,7 +153,8 @@ def grava(args):
             sys.exit("Nenhuma placa em DFU apareceu em 60 s.")
 
     print(f"Gravando {os.path.basename(binario)} em {dfu} ...")
-    r = programmer("-c", f"port={dfu}", "-w", binario, ENDERECO, "-v", "-s")
+    r = programmer("-c", f"port={dfu}", "-w", caminho_ascii_windows(binario),
+                   ENDERECO, "-v", "-s")
     if "File download complete" not in r.stdout or "verified successfully" not in r.stdout:
         print(r.stdout[-2000:])
         sys.exit("Falha na gravação.")

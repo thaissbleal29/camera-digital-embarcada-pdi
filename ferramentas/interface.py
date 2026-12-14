@@ -546,6 +546,23 @@ class AbaPlaca(QWidget):
                              botao("Abrir pasta de capturas", self.abre_pasta),
                              self.mostrar_vivo))
 
+        self.isp_temp = QComboBox()
+        self.isp_temp.addItems(["Automática", "Fria", "Neutra", "Quente"])
+        self.isp_contraste = QComboBox()
+        self.isp_contraste.addItems(["Baixo", "Médio", "Alto"])
+        self.isp_contraste.setCurrentIndex(1)
+        self.isp_gama = QComboBox()
+        self.isp_gama.addItems(["1,2", "1,6", "2,0"])
+        self.isp_gama.setCurrentIndex(1)
+        ajustes = QGroupBox("Ajustes do ISP na placa")
+        ajustes_form = QFormLayout(ajustes)
+        ajustes_form.addRow("Temperatura", self.isp_temp)
+        ajustes_form.addRow("Contraste", self.isp_contraste)
+        ajustes_form.addRow("Gama", self.isp_gama)
+        ajustes_form.addRow(botao("Aplicar na placa", self.aplica_isp_placa, principal=True))
+        ajustes_form.addRow(dica("Afeta o preview e as próximas fotos; volta ao padrão no RESET."))
+        lado.addWidget(ajustes)
+
         self.figura = Figure(figsize=(2.6, 2.0), layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figura)
         self.canvas.setMinimumHeight(180)
@@ -571,8 +588,8 @@ class AbaPlaca(QWidget):
         direita.addWidget(self.console, 1)
         linha = QHBoxLayout()
         self.comando = QLineEdit()
-        self.comando.setPlaceholderText("Comando para a placa (FOTO, FOTOISP, LISTA, SLOT n, "
-                                        "K1, ESQ, DIR, OK, PING, BOOT)")
+        self.comando.setPlaceholderText("Comando para a placa (FOTO, FOTOISP, AJUSTE t c g, "
+                                        "LISTA, SLOT n, K1, ESQ, DIR, OK, PING, BOOT)")
         self.comando.returnPressed.connect(lambda: self.envia(self.comando.text()))
         linha.addWidget(self.comando, 1)
         linha.addWidget(botao("Enviar", lambda: self.envia(self.comando.text())))
@@ -695,6 +712,16 @@ class AbaPlaca(QWidget):
         if eco:
             self.escreve(f"> {texto}\n", VERDE)
         self.comando.clear()
+
+    def aplica_isp_placa(self):
+        """Envia os três perfis juntos para não haver sobrescrita de comandos no firmware."""
+        if self.monitor is None:
+            QMessageBox.information(self, "Placa", "Abra o monitor serial antes de aplicar os ajustes.")
+            return
+        gamas = (12, 16, 20)
+        comando = (f"AJUSTE {self.isp_temp.currentIndex()} "
+                   f"{self.isp_contraste.currentIndex()} {gamas[self.isp_gama.currentIndex()]}")
+        self.envia(comando)
 
     def pede_foto(self, comando):
         """Manda um comando que devolve uma imagem (ex.: SLOT 3) e mostra quando chegar."""

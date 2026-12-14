@@ -76,6 +76,8 @@ void isp_demosaico_bilinear(const img_t *in, img_t *out, isp_padrao_t padrao,
 /* RGB16 -> RGB16 (pode ser in == out). Devolve os ganhos R, G, B em ganhos[]. */
 void isp_wb_gray_world(const img_t *in, img_t *out, float ganhos[3]);
 void isp_wb_white_patch(const img_t *in, img_t *out, float percentil, float ganhos[3]);
+/* Aplica ganhos R, G e B fornecidos pelo chamador (pode ser in == out). */
+void isp_wb_ganhos(const img_t *in, img_t *out, const float ganhos[3]);
 
 /* ------------------------------------------------------------ contraste */
 

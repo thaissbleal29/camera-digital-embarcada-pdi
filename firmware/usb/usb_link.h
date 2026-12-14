@@ -9,6 +9,7 @@
  *        FOTOISP  pede uma captura com ISP  -> idem
  *        LISTA    pede a lista de fotos do cartão SD
  *        SLOT n   pede a foto do slot n do cartão ("SLOT" sozinho: a última / a da galeria)
+ *        AJUSTE t c g  perfis do ISP: temperatura 0..3, contraste 0..2, gama x10
  *   3. botões simulados pelo PC (tela simulada em ferramentas/interface.py):
  *        K1       botão K1 (disparo)
  *        ESQ, DIR girou o encoder um passo para a esquerda / direita
@@ -42,7 +43,8 @@ typedef enum {
     USB_CMD_FOTO_RAW,
     USB_CMD_FOTO_ISP,
     USB_CMD_LISTA,
-    USB_CMD_SLOT /* argumento: nº do slot, ou -1 */
+    USB_CMD_SLOT, /* argumento: nº do slot, ou -1 */
+    USB_CMD_AJUSTE /* argumento empacotado: temperatura*10000 + contraste*1000 + gama_x10 */
 } usb_cmd_t;
 
 /* Botões que o PC simula (mesmos nomes dos comandos). */

@@ -215,6 +215,11 @@ static void aplica_ganhos(const img_t *in, img_t *out, const float g[3])
     }
 }
 
+void isp_wb_ganhos(const img_t *in, img_t *out, const float ganhos[3])
+{
+    aplica_ganhos(in, out, ganhos);
+}
+
 void isp_wb_gray_world(const img_t *in, img_t *out, float ganhos[3])
 {
     uint32_t n = (uint32_t)in->w * in->h;

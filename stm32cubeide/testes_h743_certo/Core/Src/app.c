@@ -93,6 +93,26 @@ static camera_id_t camera_id;
 static uint8_t lut_gama[256], lut_linear[256];
 static uint32_t quadros_preview = 0;
 
+/* Perfis ajustados pelo PC. São voláteis e voltam ao padrão ao reiniciar. */
+typedef enum { TEMP_AUTO = 0, TEMP_FRIA, TEMP_NEUTRA, TEMP_QUENTE, N_TEMPS } temp_t;
+typedef enum { CONT_BAIXO = 0, CONT_MEDIO, CONT_ALTO, N_CONTS } cont_t;
+static const char *const NOME_TEMP[N_TEMPS] = {"automatica", "fria", "neutra", "quente"};
+static const char *const NOME_CONT[N_CONTS] = {"baixo", "medio", "alto"};
+static const float GANHO_TEMP[N_TEMPS][3] = {
+    {1.00f, 1.00f, 1.00f}, /* AUTO calcula os ganhos; esta linha não é aplicada */
+    {0.85f, 1.00f, 1.15f}, /* fria: mais azul */
+    {1.00f, 1.00f, 1.00f}, /* neutra */
+    {1.15f, 1.00f, 0.85f}, /* quente: mais vermelho */
+};
+static const float P_CONT[N_CONTS][2] = {
+    {0.1f, 99.9f}, /* baixo: corta quase nada */
+    {1.0f, 99.0f}, /* médio: padrão anterior */
+    {5.0f, 95.0f}, /* alto: esticamento mais forte */
+};
+static temp_t perfil_temp = TEMP_AUTO;
+static cont_t perfil_cont = CONT_MEDIO;
+static int gama_x10 = 16;
+
 static tela_t tela = T_PREVIEW;
 static modo_t modo = MODO_ISP;
 static int menu_sel = 0;
@@ -293,13 +313,21 @@ static void pos_demosaico(img_t *rgb, img_t *rgb565, info_isp_t *info, unsigned 
 
     c0 = DWT->CYCCNT;
     if (modo != MODO_CRUA && modo != MODO_SEM_WB) {
-        isp_wb_gray_world(rgb, rgb, info->ganhos);
+        if (perfil_temp == TEMP_AUTO) {
+            isp_wb_gray_world(rgb, rgb, info->ganhos);
+        } else {
+            info->ganhos[0] = GANHO_TEMP[perfil_temp][0];
+            info->ganhos[1] = GANHO_TEMP[perfil_temp][1];
+            info->ganhos[2] = GANHO_TEMP[perfil_temp][2];
+            isp_wb_ganhos(rgb, rgb, info->ganhos);
+        }
     }
     t[0] = us_desde(c0);
 
     c0 = DWT->CYCCNT;
     if (modo != MODO_CRUA && modo != MODO_SEM_CONTRASTE) {
-        isp_contraste_esticamento(rgb, rgb, 1.0f, 99.0f, info->limites);
+        isp_contraste_esticamento(rgb, rgb, P_CONT[perfil_cont][0],
+                                  P_CONT[perfil_cont][1], info->limites);
     }
     t[1] = us_desde(c0);
 
@@ -895,6 +923,24 @@ static void imprime_status(void)
     }
 }
 
+static void aplica_ajuste(int arg)
+{
+    int t = arg / 10000;
+    int c = (arg / 1000) % 10;
+    int g = arg % 1000;
+    if (arg < 0 || t < 0 || t >= N_TEMPS || c < 0 || c >= N_CONTS ||
+        (g != 12 && g != 16 && g != 20)) {
+        printf("AJUSTE invalido. Use: AJUSTE temp(0..3) contraste(0..2) gama(12,16,20)\r\n");
+        return;
+    }
+    perfil_temp = (temp_t)t;
+    perfil_cont = (cont_t)c;
+    gama_x10 = g;
+    isp_gama_lut((float)gama_x10 / 10.0f, lut_gama);
+    printf("ISP ajustado na placa: temperatura %s | contraste %s | gama %d.%d\r\n",
+           NOME_TEMP[perfil_temp], NOME_CONT[perfil_cont], gama_x10 / 10, gama_x10 % 10);
+}
+
 void app_laco(void)
 {
     static uint32_t t_led = 0, t_vivo = 0, t_status = 0, n = 0;
@@ -910,7 +956,7 @@ void app_laco(void)
         t_vivo = agora;
         n++;
         if (n % 10u == 1u) {
-            printf("Camera PDI. Comandos: FOTO, FOTOISP, LISTA, SLOT n, PING, BOOT; "
+            printf("Camera PDI. Comandos: FOTO, FOTOISP, LISTA, SLOT n, AJUSTE t c g, PING, BOOT; "
                    "botoes: K1, ESQ, DIR, OK.\r\n");
         }
         printf("vivo %lu\r\n", (unsigned long)n);
@@ -930,6 +976,7 @@ void app_laco(void)
     case USB_CMD_FOTO_ISP: tira_foto("FOTOISP", 0, 1); break;
     case USB_CMD_LISTA: lista_fotos(); break;
     case USB_CMD_SLOT: envia_slot(arg); break;
+    case USB_CMD_AJUSTE: aplica_ajuste(arg); break;
     default: break;
     }
 

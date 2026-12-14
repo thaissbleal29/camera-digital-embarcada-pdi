@@ -21,7 +21,7 @@ static uint32_t pedido_boot __attribute__((section(".noinit")));
 
 static volatile usb_cmd_t cmd_pendente = USB_CMD_NENHUM;
 static volatile int cmd_arg = -1;
-static char linha[16];
+static char linha[32];
 static uint32_t n_linha = 0;
 
 /* Fila de botões: a interrupção do USB põe, o laço principal tira. */
@@ -110,6 +110,33 @@ static int numero(const char *s)
     return v;
 }
 
+/* Três inteiros separados por espaços. O valor empacotado cabe folgado em int. */
+static int tres_numeros(const char *s)
+{
+    int v[3] = {0, 0, 0};
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (*s < '0' || *s > '9') {
+            return -1;
+        }
+        while (*s >= '0' && *s <= '9') {
+            v[i] = v[i] * 10 + (*s++ - '0');
+        }
+        if (i < 2) {
+            if (*s != ' ') {
+                return -1;
+            }
+            while (*s == ' ') {
+                s++;
+            }
+        }
+    }
+    if (*s != '\0') {
+        return -1;
+    }
+    return v[0] * 10000 + v[1] * 1000 + v[2];
+}
+
 static void poe_tecla(usb_tecla_t t)
 {
     if (tecla_poe - tecla_tira < N_TECLAS) { /* fila cheia: descarta */
@@ -138,6 +165,9 @@ static void executa_linha(void)
     } else if ((resto = comeca(linha, "SLOT")) != 0) {
         cmd_arg = numero(resto);
         cmd_pendente = USB_CMD_SLOT;
+    } else if ((resto = comeca(linha, "AJUSTE")) != 0) {
+        cmd_arg = tres_numeros(resto);
+        cmd_pendente = USB_CMD_AJUSTE;
     } else if ((resto = comeca(linha, "TELA")) != 0) {
         tela_pedida = !igual(resto, "0");
         tela_ate = HAL_GetTick() + TELA_VALIDADE_MS;
