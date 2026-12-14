@@ -274,7 +274,7 @@ static float prepara_preto(uint16_t lut_preto[256])
 }
 
 /* Etapas depois do demosaico (rgb: RGB16, alterado no lugar) conforme o modo.
- * t (pode ser NULL) recebe os tempos de WB, contraste e gama em us. */
+ * Ordem: gama -> WB -> contraste. t mantém [WB, contraste, gama] para os relatórios. */
 static void pos_demosaico(img_t *rgb, img_t *rgb565, info_isp_t *info, unsigned long t[3])
 {
     uint32_t c0;
@@ -285,6 +285,11 @@ static void pos_demosaico(img_t *rgb, img_t *rgb565, info_isp_t *info, unsigned 
     info->ganhos[0] = info->ganhos[1] = info->ganhos[2] = 1.0f;
     info->limites[0] = 0.0f;
     info->limites[1] = 1.0f;
+
+    c0 = DWT->CYCCNT;
+    isp_aplica_gama(rgb, rgb,
+                    (modo == MODO_CRUA || modo == MODO_SEM_GAMA) ? lut_linear : lut_gama);
+    t[2] = us_desde(c0);
 
     c0 = DWT->CYCCNT;
     if (modo != MODO_CRUA && modo != MODO_SEM_WB) {
@@ -298,9 +303,8 @@ static void pos_demosaico(img_t *rgb, img_t *rgb565, info_isp_t *info, unsigned 
     }
     t[1] = us_desde(c0);
 
-    c0 = DWT->CYCCNT;
-    isp_aplica_gama(rgb, rgb565, (modo == MODO_CRUA || modo == MODO_SEM_GAMA) ? lut_linear : lut_gama);
-    t[2] = us_desde(c0);
+    /* A gama já foi aplicada em RGB16; aqui apenas converte para a saída RGB565. */
+    isp_aplica_gama(rgb, rgb565, lut_linear);
 }
 
 /* ------------------------------------------------------------ preview */
@@ -478,9 +482,9 @@ static void tira_foto(const char *comando, int salvar, int enviar)
     pos_demosaico(&trabalho, &saida, &info, &t[2]);
     ms_isp = (t[0] + t[1] + t[2] + t[3] + t[4]) / 1000ul;
 
-    printf("ISP na placa (us), modo %s: preto %lu | demosaico %lu | WB %lu | contraste %lu | "
-           "gama %lu | total %lu\r\n",
-           NOME_MODO[modo], t[0], t[1], t[2], t[3], t[4], t[0] + t[1] + t[2] + t[3] + t[4]);
+    printf("ISP na placa (us), modo %s: preto %lu | demosaico %lu | gama %lu | WB %lu | "
+           "contraste %lu | total %lu\r\n",
+           NOME_MODO[modo], t[0], t[1], t[4], t[2], t[3], t[0] + t[1] + t[2] + t[3] + t[4]);
     /* newlib-nano não imprime float: valores x1000 em inteiro */
     printf("  preto=%d  ganhos WB x1000 = %d %d %d  contraste x1000 = %d a %d\r\n",
            (int)info.preto, (int)(info.ganhos[0] * 1000.0f), (int)(info.ganhos[1] * 1000.0f),

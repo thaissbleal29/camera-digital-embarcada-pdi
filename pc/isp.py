@@ -4,7 +4,7 @@ Cada função recebe e devolve arrays NumPy e é escrita de forma simples, para 
 de referência à versão em C que vai rodar no STM32H743.
 
 Ordem do pipeline:
-    RAW Bayer -> black level -> demosaico -> balanço de branco -> contraste -> gama
+    RAW Bayer -> black level -> demosaico -> gama -> balanço de branco -> contraste
 """
 
 import numpy as np
@@ -167,6 +167,9 @@ def pipeline(raw, padrao="BGGR", nivel_preto=None, wb="grayworld", gama=GAMA_PAD
     norm, nivel = black_level(raw, nivel_preto)
     rgb = demosaico_bilinear(norm, padrao)
     etapas["demosaico"] = rgb.copy()
+    # A LUT quantiza para 8 bits, como no firmware; volta a float para as etapas seguintes.
+    rgb = aplica_gama(rgb, gama).astype(np.float32) / 255.0
+    etapas["gama"] = rgb.copy()
     if wb == "whitepatch":
         rgb, ganhos = wb_white_patch(rgb)
     else:
@@ -178,6 +181,6 @@ def pipeline(raw, padrao="BGGR", nivel_preto=None, wb="grayworld", gama=GAMA_PAD
     else:
         rgb, limites = contraste_esticamento(rgb)
     etapas["contraste"] = rgb.copy()
-    final = aplica_gama(rgb, gama)
+    final = np.round(np.clip(rgb, 0, 1) * 255).astype(np.uint8)
     info = {"nivel_preto": nivel, "ganhos_wb": ganhos, "limites_contraste": limites}
     return final, etapas, info

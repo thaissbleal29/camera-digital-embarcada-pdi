@@ -345,7 +345,12 @@ void isp_aplica_gama(const img_t *in, img_t *out, const uint8_t lut[256])
         uint8_t r = lut[((uint32_t)src[3u * i] * 255u + ISP_UM / 2u) / ISP_UM];
         uint8_t g = lut[((uint32_t)src[3u * i + 1u] * 255u + ISP_UM / 2u) / ISP_UM];
         uint8_t b = lut[((uint32_t)src[3u * i + 2u] * 255u + ISP_UM / 2u) / ISP_UM];
-        if (out->fmt == ISP_FMT_RGB565) {
+        if (out->fmt == ISP_FMT_RGB16) {
+            uint16_t *dst = (uint16_t *)(void *)out->data;
+            dst[3u * i] = (uint16_t)((uint16_t)r * 257u);
+            dst[3u * i + 1u] = (uint16_t)((uint16_t)g * 257u);
+            dst[3u * i + 2u] = (uint16_t)((uint16_t)b * 257u);
+        } else if (out->fmt == ISP_FMT_RGB565) {
             ((uint16_t *)(void *)out->data)[i] =
                 (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
         } else {
@@ -374,6 +379,8 @@ void isp_pipeline(const img_t *raw, img_t *trabalho, img_t *saida,
 {
     uint16_t lut_preto[256];
     uint8_t lut_gama[256];
+    uint8_t lut_linear[256];
+    int i;
     isp_info_t local;
 
     if (info == NULL) {
@@ -383,6 +390,8 @@ void isp_pipeline(const img_t *raw, img_t *trabalho, img_t *saida,
                                                 : cfg->nivel_preto;
     isp_black_level_lut(info->nivel_preto, lut_preto);
     isp_demosaico_bilinear(raw, trabalho, cfg->padrao, lut_preto);
+    isp_gama_lut(cfg->gama, lut_gama);
+    isp_aplica_gama(trabalho, trabalho, lut_gama);
     if (cfg->wb == ISP_WB_WHITE_PATCH) {
         isp_wb_white_patch(trabalho, trabalho, 99.0f, info->ganhos_wb);
     } else {
@@ -396,6 +405,8 @@ void isp_pipeline(const img_t *raw, img_t *trabalho, img_t *saida,
     } else {
         isp_contraste_esticamento(trabalho, trabalho, 1.0f, 99.0f, info->limites_contraste);
     }
-    isp_gama_lut(cfg->gama, lut_gama);
-    isp_aplica_gama(trabalho, saida, lut_gama);
+    for (i = 0; i < 256; i++) {
+        lut_linear[i] = (uint8_t)i;
+    }
+    isp_aplica_gama(trabalho, saida, lut_linear);
 }

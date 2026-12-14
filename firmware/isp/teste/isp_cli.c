@@ -8,7 +8,8 @@
  *     contraste: esticamento (padrão) | equalizacao
  *
  * Gera (formato binário cru, ordem da CPU):
- *   prefixo_demosaico.rgb16, prefixo_wb.rgb16, prefixo_contraste.rgb16  (uint16 x 3)
+ *   prefixo_demosaico.rgb16, prefixo_gama.rgb16, prefixo_wb.rgb16,
+ *   prefixo_contraste.rgb16  (uint16 x 3)
  *   prefixo_final.rgb888                                                  (uint8 x 3)
  *   prefixo_final.ppm  a mesma imagem final em PPM, para abrir num visualizador
  *   prefixo_info.txt   nível de preto, ganhos, limites, LUTs e tempos por etapa
@@ -72,7 +73,7 @@ int main(int argc, char **argv)
     img_t raw, rgb, fim;
     isp_padrao_t padrao = ISP_BGGR;
     uint16_t lut_preto[256], curva[256];
-    uint8_t lut_gama[256];
+    uint8_t lut_gama[256], lut_linear[256];
     float nivel, gama, ganhos[3], limites[2], t[5];
     int w, h, i, whitepatch, equalizacao;
     char nome[512];
@@ -122,6 +123,12 @@ int main(int argc, char **argv)
     salva(argv[8], "demosaico.rgb16", buf_rgb16, isp_tamanho(rgb.w, rgb.h, ISP_FMT_RGB16));
 
     t0 = clock();
+    isp_gama_lut(gama, lut_gama);
+    isp_aplica_gama(&rgb, &rgb, lut_gama);
+    t[4] = ms_desde(t0);
+    salva(argv[8], "gama.rgb16", buf_rgb16, isp_tamanho(rgb.w, rgb.h, ISP_FMT_RGB16));
+
+    t0 = clock();
     if (whitepatch) isp_wb_white_patch(&rgb, &rgb, 99.0f, ganhos);
     else isp_wb_gray_world(&rgb, &rgb, ganhos);
     t[2] = ms_desde(t0);
@@ -138,10 +145,8 @@ int main(int argc, char **argv)
     t[3] = ms_desde(t0);
     salva(argv[8], "contraste.rgb16", buf_rgb16, isp_tamanho(rgb.w, rgb.h, ISP_FMT_RGB16));
 
-    t0 = clock();
-    isp_gama_lut(gama, lut_gama);
-    isp_aplica_gama(&rgb, &fim, lut_gama);
-    t[4] = ms_desde(t0);
+    for (i = 0; i < 256; i++) lut_linear[i] = (uint8_t)i;
+    isp_aplica_gama(&rgb, &fim, lut_linear);
     salva(argv[8], "final.rgb888", buf_final, isp_tamanho(fim.w, fim.h, ISP_FMT_RGB888));
     salva_ppm(argv[8], &fim);
 

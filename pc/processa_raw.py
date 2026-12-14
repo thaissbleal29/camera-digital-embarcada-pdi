@@ -65,7 +65,7 @@ def painel(nome, raw, ref, etapas, final, info):
     imagens += [
         ("RAW cru", np.repeat(raw[..., None], 3, axis=2)),
         ("Demosaico", para_8bits(etapas["demosaico"])),
-        ("+ Balanço de branco", para_8bits(etapas["wb"])),
+        ("+ Gama", para_8bits(etapas["gama"])),
         ("ISP da equipe (final)", final),
     ]
     n = len(imagens)

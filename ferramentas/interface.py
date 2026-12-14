@@ -40,10 +40,10 @@ from PyQt6.QtCore import pyqtSignal  # noqa: E402
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QImage, QKeySequence,  # noqa: E402
                          QPainter, QPalette, QShortcut, QTextCharFormat, QTextCursor)
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDial,  # noqa: E402
-                             QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+                             QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
                              QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-                             QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
-                             QTabWidget, QVBoxLayout, QWidget)
+                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+                             QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 for sub in ("pc", os.path.join("firmware", "isp", "teste"), "ferramentas"):
@@ -170,6 +170,17 @@ def fonte_mono(tamanho=9):
     return f
 
 
+def painel_rolavel(conteudo, largura):
+    """Mantém painéis laterais utilizáveis em monitores de pouca altura (ex.: 768p)."""
+    rolagem = QScrollArea()
+    rolagem.setWidget(conteudo)
+    rolagem.setWidgetResizable(True)
+    rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    rolagem.setFrameShape(QFrame.Shape.NoFrame)
+    rolagem.setFixedWidth(largura)
+    return rolagem
+
+
 class Sinal(QObject):
     """Leva resultados da thread de trabalho para a thread da janela."""
     pronto = pyqtSignal(object)
@@ -239,8 +250,7 @@ class AbaISP(QWidget):
 
         lado_w = QWidget()
         lado_w.setLayout(lado)
-        lado_w.setFixedWidth(270)
-        raiz.addWidget(lado_w)
+        raiz.addWidget(painel_rolavel(lado_w, 280))
 
         direita = QVBoxLayout()
         self.figura = Figure(figsize=(10, 6), layout="constrained")
@@ -363,7 +373,7 @@ class AbaISP(QWidget):
     def _mostra(self, raw, p, final, etapas, info, t_py, res_c):
         self.final = final
         imagens = [("RAW cru (mosaico)", raw), ("Demosaico", para_8bits(etapas["demosaico"])),
-                   ("+ Balanço de branco", para_8bits(etapas["wb"])),
+                   ("+ Gama", para_8bits(etapas["gama"])),
                    ("Final (Python)", final)]
         c_ok = res_c is not None and "erro" not in res_c
         if c_ok:
@@ -545,8 +555,7 @@ class AbaPlaca(QWidget):
 
         lado_w = QWidget()
         lado_w.setLayout(lado)
-        lado_w.setFixedWidth(290)
-        raiz.addWidget(lado_w)
+        raiz.addWidget(painel_rolavel(lado_w, 300))
 
         direita = QVBoxLayout()
         cabecalho = QHBoxLayout()
@@ -1071,7 +1080,10 @@ class Janela(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Câmera Digital Embarcada — ISP")
-        self.resize(1400, 820)
+        # Não cria uma janela maior que a área útil do monitor. Em 1366x768 isso
+        # evita que a barra de status e os controles inferiores fiquem fora da tela.
+        tela = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1400, tela.width() - 24), min(820, tela.height() - 24))
         self.abas = QTabWidget()
         self.aba_isp = AbaISP(self)
         self.aba_placa = AbaPlaca(self)

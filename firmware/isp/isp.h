@@ -12,7 +12,7 @@
  *   (QVGA: 460.800 B em vez de 921.600 B).
  *
  * Ordem do pipeline (igual a pc/isp.py):
- *   RAW Bayer -> black level -> demosaico -> balanço de branco -> contraste -> gama
+ *   RAW Bayer -> black level -> demosaico -> gama -> balanço de branco -> contraste
  *
  * O black level não gera uma imagem intermediária: como o RAW tem 8 bits, a etapa
  * vira uma LUT de 256 entradas (bruto -> normalizado) que o demosaico consulta
@@ -95,7 +95,8 @@ void isp_equalizacao_histograma(const img_t *in, img_t *out, uint16_t curva[256]
 /* LUT de 256 entradas: round(255 * (i/255)^(1/gama)). */
 void isp_gama_lut(float gama, uint8_t lut[256]);
 
-/* RGB16 -> RGB888 ou RGB565: quantiza para 8 bits e aplica a LUT. */
+/* RGB16 -> RGB16, RGB888 ou RGB565: quantiza para 8 bits e aplica a LUT.
+ * RGB16 pode ser processado no próprio buffer (in == out). */
 void isp_aplica_gama(const img_t *in, img_t *out, const uint8_t lut[256]);
 
 /* ------------------------------------------------------------ pipeline */
@@ -120,7 +121,7 @@ typedef struct {
 #define ISP_GAMA_PADRAO 1.6f
 
 /* Configuração equivalente aos padrões de pc/isp.py: BGGR, preto estimado,
- * gray world, esticamento de contraste, gama ISP_GAMA_PADRAO. */
+ * gama ISP_GAMA_PADRAO, gray world e esticamento de contraste. */
 isp_config_t isp_config_padrao(void);
 
 /* ISP completo: raw (BAYER8) -> trabalho (RGB16, buffer de rascunho) -> saida

@@ -1,7 +1,7 @@
 """compara.py — confere se o ISP em C (firmware/isp) dá o mesmo resultado que pc/isp.py.
 
 Compila o firmware/isp/teste/isp_cli.c para o PC, roda as duas versões sobre o mesmo
-RAW e compara etapa por etapa (demosaico, WB, contraste, final) e as estatísticas
+RAW e compara etapa por etapa (demosaico, gama, WB, contraste, final) e as estatísticas
 (nível de preto, ganhos de WB, limites do contraste, LUT de gama).
 
 Uso (de qualquer pasta):
@@ -15,6 +15,7 @@ Precisa de: numpy (não precisa de OpenCV).
 """
 
 import argparse
+import glob
 import os
 import shutil
 import subprocess
@@ -42,14 +43,31 @@ PSNR_MIN_EQ = 50.0  # idem com equalização: duas LUTs com degraus em sequênci
 
 # ---------------------------------------------------------------- compilação
 
+def _prepara_compilador(cmd):
+    """Inclui as DLLs do MinGW no PATH, inclusive em instalações como msys64(1)."""
+    executavel = cmd[0]
+    if os.path.isfile(executavel):
+        pasta = os.path.dirname(os.path.abspath(executavel))
+        caminhos = os.environ.get("PATH", "").split(os.pathsep)
+        if os.path.normcase(pasta) not in {os.path.normcase(p) for p in caminhos}:
+            os.environ["PATH"] = pasta + os.pathsep + os.environ.get("PATH", "")
+    return cmd
+
+
 def acha_compilador(cc):
     if cc:
-        return cc.split()
+        return _prepara_compilador(cc.split())
     if os.environ.get("CC"):
-        return os.environ["CC"].split()
+        return _prepara_compilador(os.environ["CC"].split())
     for nome in ("gcc", "clang"):
         if shutil.which(nome):
             return [nome]
+    # O atalho da interface pode ser aberto fora do terminal MSYS2. Nesse caso o
+    # GCC existe, mas não está no PATH. O curinga também encontra C:\msys64(1).
+    if os.name == "nt":
+        instalacoes = sorted(glob.glob(r"C:\msys64*\ucrt64\bin\gcc.exe"))
+        if instalacoes:
+            return _prepara_compilador([instalacoes[0]])
     try:
         import ziglang  # noqa: F401  (pip install ziglang)
         return [sys.executable, "-m", "ziglang", "cc"]
@@ -188,7 +206,7 @@ def roda_caso(raw, padrao, wb, gama=isp.GAMA_PADRAO, nivel_preto=None, contraste
     ok &= lut_iguais
 
     # etapas lineares (float [0,1] no Python, uint16 0..65535 no C)
-    lineares = ["demosaico", "wb"] + (["contraste"] if contraste == "esticamento" else [])
+    lineares = ["demosaico", "gama", "wb"] + (["contraste"] if contraste == "esticamento" else [])
     for etapa in lineares:
         c = np.fromfile(f"{prefixo}_{etapa}.rgb16", np.uint16).reshape(h, w, 3)
         dif = np.abs(c / 65535.0 - etapas_py[etapa]) * 255
@@ -197,32 +215,20 @@ def roda_caso(raw, padrao, wb, gama=isp.GAMA_PADRAO, nivel_preto=None, contraste
     if contraste == "equalizacao":
         ok &= confere_equalizacao(prefixo, h, w, etapas_py, info_c)
 
-    # índice de 8 bits que entra na LUT de gama: aqui vale o "0-1 nível" do projeto
+    # A gama já foi aplicada antes do WB. A saída apenas quantiza o contraste para 8 bits.
     c16 = np.fromfile(f"{prefixo}_contraste.rgb16", np.uint16).reshape(h, w, 3)
-    idx_c = (c16.astype(np.uint32) * 255 + 32767) // 65535  # mesma conta de isp_aplica_gama
-    idx_py = np.round(np.clip(etapas_py["contraste"], 0, 1) * 255).astype(np.uint32)
-    dif_idx = np.abs(idx_c.astype(int) - idx_py.astype(int))
-    print(f"  índice da LUT      dif. máx = {dif_idx.max()}   amostras diferentes: "
-          f"{np.mean(dif_idx > 0) * 100:.3f} %")
-    if contraste == "esticamento":
-        # na equalização este índice já sai de uma LUT com degraus (conferida à parte em
-        # confere_equalizacao), então ±1 lá dentro pode virar mais aqui
-        ok &= dif_idx.max() <= TOL_INDICE
-
-    # imagem final (uint8). Depois do gama, ±1 no índice vira até ~20 níveis no escuro
-    # (lut[0] = 0, lut[1] = 21), então aqui só se exige PSNR alto e que o C tenha
-    # aplicado a LUT certa ao seu próprio índice.
+    saida_c = ((c16.astype(np.uint32) * 255 + 32767) // 65535).astype(np.uint8)
     c = np.fromfile(prefixo + "_final.rgb888", np.uint8).reshape(h, w, 3)
     dif = np.abs(c.astype(int) - final_py.astype(int))
     p = psnr(c, final_py)
-    lut_aplicada = np.array_equal(c, isp.gama_lut(gama)[idx_c])
+    conversao_certa = np.array_equal(c, saida_c)
     print(f"  final (8 bits)     dif. máx = {dif.max()}   amostras > 1: "
           f"{np.mean(dif > 1) * 100:.4f} %   PSNR = {p:.1f} dB")
-    ok &= lut_aplicada and p >= (PSNR_MIN if contraste == "esticamento" else PSNR_MIN_EQ)
+    ok &= conversao_certa and p >= (PSNR_MIN if contraste == "esticamento" else PSNR_MIN_EQ)
 
     t = info_c["tempos_ms"]
-    print(f"  tempos no PC (ms): preto {t[0]:.1f} | demosaico {t[1]:.1f} | WB {t[2]:.1f} | "
-          f"contraste {t[3]:.1f} | gama {t[4]:.1f}")
+    print(f"  tempos no PC (ms): preto {t[0]:.1f} | demosaico {t[1]:.1f} | gama {t[4]:.1f} | "
+          f"WB {t[2]:.1f} | contraste {t[3]:.1f}")
     print("  ->", "OK" if ok else "FALHOU")
     return ok
 
