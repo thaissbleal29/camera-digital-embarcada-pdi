@@ -27,6 +27,7 @@ import time
 import zlib
 
 import matplotlib
+import cv2
 import numpy as np
 
 matplotlib.use("QtAgg")
@@ -40,7 +41,7 @@ from PyQt6.QtCore import pyqtSignal  # noqa: E402
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QImage, QKeySequence,  # noqa: E402
                          QPainter, QPalette, QShortcut, QTextCharFormat, QTextCursor)
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDial,  # noqa: E402
-                             QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
+                             QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
                              QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
                              QSpinBox, QTabWidget, QVBoxLayout, QWidget)
@@ -131,11 +132,21 @@ def psnr(a, b):
 
 def desenha_histograma(ax, img):
     if img.ndim == 2:
-        ax.plot(np.bincount(img.ravel(), minlength=256), color=TEXTO, lw=0.7)
+        hist = np.bincount(img.ravel(), minlength=256)
+        niveis = np.flatnonzero(hist)
+        if len(niveis) <= 2:
+            # Imagens binárias concentram tudo em 0 e 255. Barras e uma pequena
+            # margem impedem que os picos desapareçam sob as bordas do gráfico.
+            ax.bar(niveis, hist[niveis], width=4, color=TEXTO, align="center")
+            ax.set_xticks(niveis)
+            ax.set_xlim(-5, 260)
+        else:
+            ax.plot(hist, color=TEXTO, lw=0.7)
+            ax.set_xlim(0, 255)
     else:
         for c, cor in enumerate(("#ff6b6b", "#51cf66", "#4dabf7")):
             ax.plot(np.bincount(img[..., c].ravel(), minlength=256), color=cor, lw=0.7)
-    ax.set_xlim(0, 255)
+        ax.set_xlim(0, 255)
     ax.set_yticks([])
     ax.tick_params(labelsize=7)
 
@@ -186,6 +197,116 @@ class Sinal(QObject):
     pronto = pyqtSignal(object)
 
 
+class DemonstracaoEducativa(QDialog):
+    """Percorre o pipeline mostrando, para cada etapa, imagem, histograma e explicação."""
+
+    EXPLICACOES = {
+        "RAW cru": "Mosaico Bayer original: cada pixel mede apenas vermelho, verde ou azul.",
+        "Demosaico": "Reconstrói os três canais RGB por interpolação dos pixels vizinhos.",
+        "Gama": "Redistribui principalmente os tons médios por meio de uma tabela de consulta.",
+        "Balanço de branco": "Ajusta os ganhos de R, G e B para corrigir a dominante de cor.",
+        "Contraste": "Espalha as intensidades pelo intervalo disponível, realçando diferenças.",
+        "Resultado final": "Imagem resultante depois de todas as etapas do ISP.",
+    }
+
+    def __init__(self, nome, etapas, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Visão específica — {nome}")
+        self.resize(1000, 650)
+        self.etapas = etapas
+        self.indice = 0
+
+        raiz = QVBoxLayout(self)
+        topo = QHBoxLayout()
+        self.etapa = QComboBox()
+        self.etapa.addItems([nome for nome, _ in etapas])
+        self.etapa.currentIndexChanged.connect(self._seleciona)
+        self.filtro = QComboBox()
+        self.filtro.addItems(["Original", "Escala de cinza", "Limiarização",
+                              "Suavização", "Detecção de bordas"])
+        self.filtro.currentIndexChanged.connect(self._desenha)
+        topo.addWidget(QLabel("Etapa do pipeline"))
+        topo.addWidget(self.etapa, 1)
+        topo.addWidget(QLabel("Visualização/filtro"))
+        topo.addWidget(self.filtro, 1)
+        raiz.addLayout(topo)
+
+        self.explicacao = dica("")
+        raiz.addWidget(self.explicacao)
+        self.figura = Figure(figsize=(9, 5), layout="constrained")
+        self.canvas = FigureCanvasQTAgg(self.figura)
+        raiz.addWidget(self.canvas, 1)
+        self.metricas = QLabel()
+        raiz.addWidget(self.metricas)
+
+        botoes = QHBoxLayout()
+        self.anterior = botao("← Etapa anterior", lambda: self._move(-1))
+        self.proxima = botao("Próxima etapa →", lambda: self._move(1), principal=True)
+        botoes.addWidget(self.anterior)
+        botoes.addStretch(1)
+        botoes.addWidget(self.proxima)
+        raiz.addLayout(botoes)
+        self._desenha()
+
+    @staticmethod
+    def _cinza(img):
+        if img.ndim == 2:
+            return img
+        return cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+
+    def _filtra(self, img):
+        filtro = self.filtro.currentText()
+        if filtro == "Escala de cinza":
+            return self._cinza(img)
+        if filtro == "Limiarização":
+            cinza = self._cinza(img)
+            limiar, saida = cv2.threshold(cinza, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            self._limiar = limiar
+            return saida
+        if filtro == "Suavização":
+            return cv2.GaussianBlur(img, (5, 5), 0)
+        if filtro == "Detecção de bordas":
+            return cv2.Canny(self._cinza(img), 50, 150)
+        return img
+
+    def _imagem_filtrada(self):
+        return self._filtra(self.etapas[self.indice][1])
+
+    def _seleciona(self, indice):
+        self.indice = indice
+        self._desenha()
+
+    def _move(self, passo):
+        self.etapa.setCurrentIndex(max(0, min(len(self.etapas) - 1, self.indice + passo)))
+
+    def _desenha(self):
+        nome, _original = self.etapas[self.indice]
+        img = self._imagem_filtrada()
+        self.figura.clear()
+        ax_img, ax_hist = self.figura.subplots(1, 2, gridspec_kw={"width_ratios": [3, 2]})
+        ax_img.imshow(img, cmap="gray" if img.ndim == 2 else None, vmin=0, vmax=255)
+        ax_img.set_title(f"{nome} — {self.filtro.currentText()}")
+        ax_img.axis("off")
+        desenha_histograma(ax_hist, img)
+        ax_hist.set_title("Histograma da imagem exibida")
+        ax_hist.set_xlabel("Intensidade (0 a 255)")
+        self.canvas.draw()
+
+        desc = self.EXPLICACOES[nome]
+        if self.filtro.currentText() != "Original":
+            desc += " O filtro selecionado é aplicado apenas para experimentação no PC."
+        self.explicacao.setText(f"Etapa {self.indice + 1} de {len(self.etapas)}: {desc}")
+        lum = self._cinza(img)
+        extra = (f" | limiar Otsu: {self._limiar:.0f}"
+                 if self.filtro.currentText() == "Limiarização" else "")
+        canais = (f" | médias R/G/B: {img.reshape(-1, 3).mean(axis=0).round(1)}"
+                   if img.ndim == 3 else "")
+        self.metricas.setText(f"Média: {lum.mean():.1f} | contraste (σ): {lum.std():.1f} | "
+                              f"mínimo/máximo: {lum.min()}/{lum.max()}{canais}{extra}")
+        self.anterior.setEnabled(self.indice > 0)
+        self.proxima.setEnabled(self.indice < len(self.etapas) - 1)
+
+
 # ====================================================================== aba ISP
 
 class AbaISP(QWidget):
@@ -195,6 +316,8 @@ class AbaISP(QWidget):
         self.raw = None
         self.nome = ""
         self.final = None
+        self.etapas_educativas = None
+        self.parametros_ultimos = None
         self.c_compilado = False
         self.sinal = Sinal()
         self.sinal.pronto.connect(self._resultado)
@@ -236,8 +359,20 @@ class AbaISP(QWidget):
         form.addRow(self.comparar_c)
         lado.addWidget(g)
 
+        self.filtro_geral = QComboBox()
+        self.filtro_geral.addItems(["Original", "Escala de cinza", "Limiarização",
+                                    "Suavização", "Detecção de bordas"])
+        self.filtro_geral.currentIndexChanged.connect(self._desenha_visao_geral)
+        visao = QGroupBox("Visualização das 6 etapas")
+        visao_form = QFormLayout(visao)
+        visao_form.addRow("Filtro", self.filtro_geral)
+        lado.addWidget(visao)
+
         self.botao_processar = botao("▶  Processar", self.processa, principal=True)
+        self.botao_educativo = botao("Abrir visão individual", self.abre_demonstracao)
+        self.botao_educativo.setEnabled(False)
         lado.addWidget(caixa("Ações", self.botao_processar,
+                             self.botao_educativo,
                              botao("Testar os 4 padrões Bayer", self.testa_padroes),
                              botao("Salvar imagem final (PNG)...", self.salva_final),
                              botao("Salvar painel (PNG)...", self.salva_painel)))
@@ -370,33 +505,53 @@ class AbaISP(QWidget):
         else:
             self._mostra(*dados)
 
+    @staticmethod
+    def _aplica_filtro_visual(img, filtro):
+        if filtro == "Original":
+            return img
+        cinza = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+        if filtro == "Escala de cinza":
+            return cinza
+        if filtro == "Limiarização":
+            return cv2.threshold(cinza, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+        if filtro == "Suavização":
+            return cv2.GaussianBlur(img, (5, 5), 0)
+        return cv2.Canny(cinza, 50, 150)
+
+    def _desenha_visao_geral(self, *_args):
+        if not self.etapas_educativas:
+            return
+        filtro = self.filtro_geral.currentText()
+        self.figura.clear()
+        grade = self.figura.add_gridspec(4, 3, height_ratios=[3, 1, 3, 1])
+        for j, (nome, original) in enumerate(self.etapas_educativas):
+            img = self._aplica_filtro_visual(original, filtro)
+            bloco, col = divmod(j, 3)
+            ax_img = self.figura.add_subplot(grade[2 * bloco, col])
+            ax_img.imshow(img, cmap="gray" if img.ndim == 2 else None, vmin=0, vmax=255)
+            ax_img.set_title(f"{j + 1}. {nome}", fontsize=9)
+            ax_img.axis("off")
+            desenha_histograma(self.figura.add_subplot(grade[2 * bloco + 1, col]), img)
+        p = self.parametros_ultimos
+        titulo = (f"{self.nome} — {p['padrao']}, {p['wb']}, {p['contraste']}, gama "
+                  f"{p['gama']:g} — visualização: {filtro}") if p else self.nome
+        self.figura.suptitle(titulo, fontsize=10)
+        self.canvas.draw()
+
     def _mostra(self, raw, p, final, etapas, info, t_py, res_c):
         self.final = final
-        imagens = [("RAW cru (mosaico)", raw), ("Demosaico", para_8bits(etapas["demosaico"])),
-                   ("+ Gama", para_8bits(etapas["gama"])),
-                   ("Final (Python)", final)]
+        self.parametros_ultimos = p
+        self.etapas_educativas = [
+            ("RAW cru", raw.copy()),
+            ("Demosaico", para_8bits(etapas["demosaico"])),
+            ("Gama", para_8bits(etapas["gama"])),
+            ("Balanço de branco", para_8bits(etapas["wb"])),
+            ("Contraste", para_8bits(etapas["contraste"])),
+            ("Resultado final", final.copy()),
+        ]
+        self.botao_educativo.setEnabled(True)
         c_ok = res_c is not None and "erro" not in res_c
-        if c_ok:
-            imagens.append(("Final (C)", res_c["final"]))
-            # onde C e Python diferem: diferença absoluta x20, em cinza (preto = igual)
-            dif = np.abs(res_c["final"].astype(int) - final.astype(int)).max(axis=2)
-            imagens.append(("Diferença |C − Python| ×20",
-                            np.clip(dif * 20, 0, 255).astype(np.uint8)))
-
-        self.figura.clear()
-        cols = 3
-        blocos = -(-len(imagens) // cols)
-        grade = self.figura.add_gridspec(2 * blocos, cols, height_ratios=[3, 1] * blocos)
-        for j, (titulo, img) in enumerate(imagens):
-            lin, col = divmod(j, cols)
-            ax = self.figura.add_subplot(grade[2 * lin, col])
-            ax.imshow(img, cmap="gray" if img.ndim == 2 else None, vmin=0, vmax=255)
-            ax.set_title(titulo, fontsize=9)
-            ax.axis("off")
-            desenha_histograma(self.figura.add_subplot(grade[2 * lin + 1, col]), img)
-        self.figura.suptitle(f"{self.nome} — {p['padrao']}, {p['wb']}, {p['contraste']}, "
-                             f"gama {p['gama']:g}", fontsize=10)
-        self.canvas.draw()
+        self._desenha_visao_geral()
 
         g = info["ganhos_wb"]
         lo, hi = info["limites_contraste"]
@@ -426,6 +581,12 @@ class AbaISP(QWidget):
             ]
         self.texto_info.setPlainText("\n".join(linhas))
         self.janela.status("Pronto")
+
+    def abre_demonstracao(self):
+        if not self.etapas_educativas:
+            QMessageBox.information(self, "Demonstração", "Processe um RAW primeiro.")
+            return
+        DemonstracaoEducativa(self.nome, self.etapas_educativas, self).exec()
 
     # ------------------------------------------------------------ outras ações
     def testa_padroes(self):
