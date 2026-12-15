@@ -306,6 +306,46 @@ class DemonstracaoEducativa(QDialog):
         self.proxima.setEnabled(self.indice < len(self.etapas) - 1)
 
 
+class ComparacaoCPython(QDialog):
+    """Compara visualmente as duas implementações executadas sobre o mesmo RAW no PC."""
+
+    def __init__(self, nome, python_img, c_img, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Comparação C × Python — {nome}")
+        self.resize(1050, 680)
+
+        raiz = QVBoxLayout(self)
+        explicacao = dica("As duas imagens foram produzidas no computador a partir do mesmo "
+                          "RAW e com os mesmos parâmetros. A diferença é ampliada 20 vezes "
+                          "apenas para tornar pequenas variações visíveis.")
+        raiz.addWidget(explicacao)
+
+        figura = Figure(figsize=(10, 6), layout="constrained")
+        canvas = FigureCanvasQTAgg(figura)
+        grade = figura.add_gridspec(2, 3, height_ratios=[3, 1])
+        diferenca = np.abs(c_img.astype(np.int16) - python_img.astype(np.int16))
+        diferenca_visivel = np.clip(diferenca * 20, 0, 255).astype(np.uint8)
+        imagens = (("Final (Python)", python_img),
+                   ("Final (C no PC)", c_img),
+                   ("Diferença |C − Python| ×20", diferenca_visivel))
+        for coluna, (titulo, imagem) in enumerate(imagens):
+            ax = figura.add_subplot(grade[0, coluna])
+            ax.imshow(imagem)
+            ax.set_title(titulo)
+            ax.axis("off")
+            hist = figura.add_subplot(grade[1, coluna])
+            desenha_histograma(hist, imagem)
+        raiz.addWidget(canvas, 1)
+
+        valor_psnr = psnr(c_img, python_img)
+        diferentes = np.mean(diferenca > 1) * 100
+        metricas = QLabel(f"PSNR: {valor_psnr:.1f} dB  |  diferença máxima: "
+                          f"{diferenca.max()} níveis  |  amostras com diferença > 1: "
+                          f"{diferentes:.3f}%")
+        metricas.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        raiz.addWidget(metricas)
+
+
 # ====================================================================== aba ISP
 
 class AbaISP(QWidget):
@@ -317,6 +357,7 @@ class AbaISP(QWidget):
         self.final = None
         self.etapas_educativas = None
         self.parametros_ultimos = None
+        self.resultado_c = None
         self.c_compilado = False
         self.sinal = Sinal()
         self.sinal.pronto.connect(self._resultado)
@@ -336,7 +377,7 @@ class AbaISP(QWidget):
                              botao("Gerar RAW sintético", self.gera_sintetico),
                              self.rotulo_raw))
 
-        g = QGroupBox("Parâmetros do ISP")
+        g = QGroupBox("ISP no PC — referência Python/C")
         form = QFormLayout(g)
         self.padrao = QComboBox()
         self.padrao.addItems(isp.PADROES)
@@ -351,14 +392,19 @@ class AbaISP(QWidget):
         self.gama.setValue(isp.GAMA_PADRAO)
         self.preto = QLineEdit("auto")
         self.preto.setToolTip('"auto" estima pelo percentil 0,1 %; ou um número de 0 a 254')
-        self.comparar_c = QCheckBox("Comparar com o ISP em C")
+        self.comparar_c = QCheckBox("Comparar Python × C (ambos no PC)")
         self.comparar_c.setChecked(True)
+        self.comparar_c.setToolTip("Executa as implementações Python e C no computador usando "
+                                  "o mesmo arquivo RAW.")
         form.addRow("Padrão Bayer", self.padrao)
         form.addRow("Balanço de branco", self.wb)
         form.addRow("Contraste", self.contraste)
         form.addRow("Gama", self.gama)
         form.addRow("Nível de preto", self.preto)
         form.addRow(self.comparar_c)
+        form.addRow(dica("Estes controles processam o RAW no computador e geram os "
+                         "gráficos para análise. A comparação executa Python e C sobre "
+                         "o mesmo RAW no PC; não mede diretamente o STM32 e não altera o firmware."))
         lado.addWidget(g)
 
         self.conexao_placa = QLabel()
@@ -372,7 +418,7 @@ class AbaISP(QWidget):
         self.isp_gama_placa = QComboBox()
         self.isp_gama_placa.addItems(["1,2", "1,6", "2,0"])
         self.isp_gama_placa.setCurrentIndex(1)
-        hardware = QGroupBox("ISP da placa")
+        hardware = QGroupBox("ISP da placa — STM32")
         hardware_form = QFormLayout(hardware)
         hardware_form.addRow(self.conexao_placa)
         hardware_form.addRow(self.botao_conectar_placa)
@@ -380,22 +426,28 @@ class AbaISP(QWidget):
         hardware_form.addRow("Contraste", self.isp_contraste_placa)
         hardware_form.addRow("Gama", self.isp_gama_placa)
         hardware_form.addRow(botao("Aplicar na placa", self._aplica_isp_placa, principal=True))
-        hardware_form.addRow(dica("Controla o ISP embarcado: preview e próximas fotos com ISP."))
+        hardware_form.addRow(dica("Processamento executado no hardware. Afeta o preview e as "
+                                  "próximas fotos capturadas com ISP."))
         lado.addWidget(hardware)
 
         self.filtro_geral = QComboBox()
         self.filtro_geral.addItems(["Original", "Escala de cinza", "Limiarização",
                                     "Suavização", "Detecção de bordas"])
         self.filtro_geral.currentIndexChanged.connect(self._desenha_visao_geral)
-        visao = QGroupBox("Visualização das 6 etapas")
+        visao = QGroupBox("Filtros educativos — somente no PC")
         visao_form = QFormLayout(visao)
         visao_form.addRow("Filtro", self.filtro_geral)
+        visao_form.addRow(dica("Muda apenas a visualização das seis etapas e seus histogramas; "
+                               "não modifica o ISP da placa."))
         lado.addWidget(visao)
 
         self.botao_processar = botao("▶  Processar", self.processa, principal=True)
         self.botao_educativo = botao("Abrir visão individual", self.abre_demonstracao)
         self.botao_educativo.setEnabled(False)
+        self.botao_comparacao = botao("Abrir comparação C × Python", self.abre_comparacao)
+        self.botao_comparacao.setEnabled(False)
         lado.addWidget(caixa("Ações", self.botao_processar,
+                             botao("Restaurar padrões", self.restaura_padroes),
                              botao("Testar os 4 padrões Bayer", self.testa_padroes),
                              botao("Salvar imagem final (PNG)...", self.salva_final)))
 
@@ -413,6 +465,7 @@ class AbaISP(QWidget):
         acoes_visao = QHBoxLayout()
         acoes_visao.addStretch(1)
         acoes_visao.addWidget(self.botao_educativo)
+        acoes_visao.addWidget(self.botao_comparacao)
         acoes_visao.addWidget(botao("Salvar visão geral", self.salva_painel))
         direita.addLayout(acoes_visao)
         self.figura = Figure(figsize=(10, 6), layout="constrained")
@@ -451,6 +504,26 @@ class AbaISP(QWidget):
         placa_ui.aplica_isp_placa(self.isp_temp_placa.currentIndex(),
                                   self.isp_contraste_placa.currentIndex(),
                                   self.isp_gama_placa.currentIndex())
+
+    def restaura_padroes(self):
+        """Restaura os perfis de referência do PC e do ISP embarcado."""
+        self.padrao.setCurrentText("BGGR")
+        self.wb.setCurrentText("grayworld")
+        self.contraste.setCurrentText("esticamento")
+        self.gama.setValue(isp.GAMA_PADRAO)
+        self.preto.setText("auto")
+        self.filtro_geral.setCurrentText("Original")
+        self.isp_temp_placa.setCurrentIndex(0)
+        self.isp_contraste_placa.setCurrentIndex(1)
+        self.isp_gama_placa.setCurrentIndex(1)
+
+        placa_ui = self._placa()
+        if placa_ui is not None and placa_ui.monitor is not None:
+            placa_ui.aplica_isp_placa(0, 1, 1)
+            mensagem = "Padrões restaurados no PC e enviados para a placa."
+        else:
+            mensagem = "Padrões restaurados no PC; conecte a placa para aplicá-los no hardware."
+        self.janela.status(mensagem)
 
     # ------------------------------------------------------------ entrada
     def abre_raw(self, caminho=None):
@@ -517,6 +590,8 @@ class AbaISP(QWidget):
             return
         self.botao_processar.setEnabled(False)
         self.botao_processar.setText("Processando...")
+        self.resultado_c = None
+        self.botao_comparacao.setEnabled(False)
         self.janela.status("Rodando o ISP...")
         raw, comparar = self.raw, self.comparar_c.isChecked()
         threading.Thread(target=self._trabalho, args=(raw, params, comparar),
@@ -609,6 +684,8 @@ class AbaISP(QWidget):
         ]
         self.botao_educativo.setEnabled(True)
         c_ok = res_c is not None and "erro" not in res_c
+        self.resultado_c = res_c["final"] if c_ok else None
+        self.botao_comparacao.setEnabled(c_ok)
         self._desenha_visao_geral()
 
         g = info["ganhos_wb"]
@@ -645,6 +722,14 @@ class AbaISP(QWidget):
             QMessageBox.information(self, "Demonstração", "Processe um RAW primeiro.")
             return
         DemonstracaoEducativa(self.nome, self.etapas_educativas, self).exec()
+
+    def abre_comparacao(self):
+        if self.final is None or self.resultado_c is None:
+            QMessageBox.information(
+                self, "Comparação C × Python",
+                "Marque 'Comparar Python × C (ambos no PC)' e processe o RAW primeiro.")
+            return
+        ComparacaoCPython(self.nome, self.final, self.resultado_c, self).exec()
 
     # ------------------------------------------------------------ outras ações
     def testa_padroes(self):
