@@ -32,8 +32,7 @@ import numpy as np
 
 matplotlib.use("QtAgg")
 import matplotlib.image  # noqa: E402
-from matplotlib.backends.backend_qtagg import (FigureCanvasQTAgg,  # noqa: E402
-                                               NavigationToolbar2QT)
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 from PyQt6.QtCore import (QObject, QProcess, QProcessEnvironment, QRect, Qt,  # noqa: E402
                           QTimer, QUrl)
@@ -397,10 +396,8 @@ class AbaISP(QWidget):
         self.botao_educativo = botao("Abrir visão individual", self.abre_demonstracao)
         self.botao_educativo.setEnabled(False)
         lado.addWidget(caixa("Ações", self.botao_processar,
-                             self.botao_educativo,
                              botao("Testar os 4 padrões Bayer", self.testa_padroes),
-                             botao("Salvar imagem final (PNG)...", self.salva_final),
-                             botao("Salvar painel (PNG)...", self.salva_painel)))
+                             botao("Salvar imagem final (PNG)...", self.salva_final)))
 
         self.texto_info = QPlainTextEdit()
         self.texto_info.setReadOnly(True)
@@ -413,9 +410,13 @@ class AbaISP(QWidget):
         raiz.addWidget(painel_rolavel(lado_w, 280))
 
         direita = QVBoxLayout()
+        acoes_visao = QHBoxLayout()
+        acoes_visao.addStretch(1)
+        acoes_visao.addWidget(self.botao_educativo)
+        acoes_visao.addWidget(botao("Salvar visão geral", self.salva_painel))
+        direita.addLayout(acoes_visao)
         self.figura = Figure(figsize=(10, 6), layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figura)
-        direita.addWidget(NavigationToolbar2QT(self.canvas, self))
         direita.addWidget(self.canvas, 1)
         raiz.addLayout(direita, 1)
 
