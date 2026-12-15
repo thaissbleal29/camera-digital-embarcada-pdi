@@ -322,6 +322,9 @@ class AbaISP(QWidget):
         self.sinal = Sinal()
         self.sinal.pronto.connect(self._resultado)
         self._monta()
+        self.relogio_placa = QTimer(self)
+        self.relogio_placa.timeout.connect(self._atualiza_conexao_placa)
+        self.relogio_placa.start(500)
 
     # ------------------------------------------------------------ layout
     def _monta(self):
@@ -359,6 +362,28 @@ class AbaISP(QWidget):
         form.addRow(self.comparar_c)
         lado.addWidget(g)
 
+        self.conexao_placa = QLabel()
+        self.conexao_placa.setWordWrap(True)
+        self.botao_conectar_placa = botao("Conectar à placa", self._alterna_conexao_placa)
+        self.isp_temp_placa = QComboBox()
+        self.isp_temp_placa.addItems(["Automática", "Fria", "Neutra", "Quente"])
+        self.isp_contraste_placa = QComboBox()
+        self.isp_contraste_placa.addItems(["Baixo", "Médio", "Alto"])
+        self.isp_contraste_placa.setCurrentIndex(1)
+        self.isp_gama_placa = QComboBox()
+        self.isp_gama_placa.addItems(["1,2", "1,6", "2,0"])
+        self.isp_gama_placa.setCurrentIndex(1)
+        hardware = QGroupBox("ISP da placa")
+        hardware_form = QFormLayout(hardware)
+        hardware_form.addRow(self.conexao_placa)
+        hardware_form.addRow(self.botao_conectar_placa)
+        hardware_form.addRow("Temperatura", self.isp_temp_placa)
+        hardware_form.addRow("Contraste", self.isp_contraste_placa)
+        hardware_form.addRow("Gama", self.isp_gama_placa)
+        hardware_form.addRow(botao("Aplicar na placa", self._aplica_isp_placa, principal=True))
+        hardware_form.addRow(dica("Controla o ISP embarcado: preview e próximas fotos com ISP."))
+        lado.addWidget(hardware)
+
         self.filtro_geral = QComboBox()
         self.filtro_geral.addItems(["Original", "Escala de cinza", "Limiarização",
                                     "Suavização", "Detecção de bordas"])
@@ -393,6 +418,38 @@ class AbaISP(QWidget):
         direita.addWidget(NavigationToolbar2QT(self.canvas, self))
         direita.addWidget(self.canvas, 1)
         raiz.addLayout(direita, 1)
+
+    # ------------------------------------------------------------ placa
+    def _placa(self):
+        """A aba técnica é criada depois desta; obtém a referência sob demanda."""
+        return getattr(self.janela, "aba_placa", None)
+
+    def _atualiza_conexao_placa(self):
+        placa_ui = self._placa()
+        conectado = placa_ui is not None and placa_ui.monitor is not None
+        vivo = conectado and placa_ui.ultimo_vivo and time.time() - placa_ui.ultimo_vivo <= 3
+        if vivo:
+            texto, cor = "Placa conectada e respondendo", VERDE
+        elif conectado:
+            texto, cor = "Conectada; aguardando resposta da placa", AMARELO
+        else:
+            texto, cor = "Placa desconectada", APAGADO
+        self.conexao_placa.setText(f"<span style='color:{cor}'>●</span> {texto}")
+        self.botao_conectar_placa.setText("Desconectar" if conectado else "Conectar à placa")
+
+    def _alterna_conexao_placa(self):
+        placa_ui = self._placa()
+        if placa_ui is not None:
+            placa_ui.alterna_monitor()
+            self._atualiza_conexao_placa()
+
+    def _aplica_isp_placa(self):
+        placa_ui = self._placa()
+        if placa_ui is None:
+            return
+        placa_ui.aplica_isp_placa(self.isp_temp_placa.currentIndex(),
+                                  self.isp_contraste_placa.currentIndex(),
+                                  self.isp_gama_placa.currentIndex())
 
     # ------------------------------------------------------------ entrada
     def abre_raw(self, caminho=None):
@@ -701,35 +758,9 @@ class AbaPlaca(QWidget):
         self.mostrar_vivo = QCheckBox("Mostrar 'vivo' e 'status' no console")
         lado.addWidget(caixa("Conversa com a placa", self.indicador, self.status_placa,
                              self.botao_monitor,
-                             botao("Foto RAW", lambda: self.foto(False)),
-                             botao("Foto com ISP da placa", lambda: self.foto(True)),
                              botao("PING", lambda: self.envia("PING")),
-                             botao("Abrir pasta de capturas", self.abre_pasta),
                              self.mostrar_vivo))
-
-        self.isp_temp = QComboBox()
-        self.isp_temp.addItems(["Automática", "Fria", "Neutra", "Quente"])
-        self.isp_contraste = QComboBox()
-        self.isp_contraste.addItems(["Baixo", "Médio", "Alto"])
-        self.isp_contraste.setCurrentIndex(1)
-        self.isp_gama = QComboBox()
-        self.isp_gama.addItems(["1,2", "1,6", "2,0"])
-        self.isp_gama.setCurrentIndex(1)
-        ajustes = QGroupBox("Ajustes do ISP na placa")
-        ajustes_form = QFormLayout(ajustes)
-        ajustes_form.addRow("Temperatura", self.isp_temp)
-        ajustes_form.addRow("Contraste", self.isp_contraste)
-        ajustes_form.addRow("Gama", self.isp_gama)
-        ajustes_form.addRow(botao("Aplicar na placa", self.aplica_isp_placa, principal=True))
-        ajustes_form.addRow(dica("Afeta o preview e as próximas fotos; volta ao padrão no RESET."))
-        lado.addWidget(ajustes)
-
-        self.figura = Figure(figsize=(2.6, 2.0), layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.figura)
-        self.canvas.setMinimumHeight(180)
-        self.botao_isp = botao("Processar no ISP do PC", self.manda_para_isp)
-        self.botao_isp.setEnabled(False)
-        lado.addWidget(caixa("Última foto", self.canvas, self.botao_isp), 1)
+        lado.addStretch(1)
 
         lado_w = QWidget()
         lado_w.setLayout(lado)
@@ -874,14 +905,16 @@ class AbaPlaca(QWidget):
             self.escreve(f"> {texto}\n", VERDE)
         self.comando.clear()
 
-    def aplica_isp_placa(self):
+    def aplica_isp_placa(self, temperatura=None, contraste=None, gama=None):
         """Envia os três perfis juntos para não haver sobrescrita de comandos no firmware."""
         if self.monitor is None:
             QMessageBox.information(self, "Placa", "Abra o monitor serial antes de aplicar os ajustes.")
             return
+        temperatura = 0 if temperatura is None else temperatura
+        contraste = 1 if contraste is None else contraste
+        gama = 1 if gama is None else gama
         gamas = (12, 16, 20)
-        comando = (f"AJUSTE {self.isp_temp.currentIndex()} "
-                   f"{self.isp_contraste.currentIndex()} {gamas[self.isp_gama.currentIndex()]}")
+        comando = f"AJUSTE {temperatura} {contraste} {gamas[gama]}"
         self.envia(comando)
 
     def pede_foto(self, comando):
@@ -959,20 +992,7 @@ class AbaPlaca(QWidget):
     # ------------------------------------------------------------ fotos
     def mostra_foto(self, caminho):
         self.ultima_foto = caminho
-        self.figura.clear()
-        ax = self.figura.add_subplot(111)
-        ax.axis("off")
-        if caminho.endswith(".raw"):
-            txt = os.path.splitext(caminho)[0] + ".txt"
-            meta = isp.le_meta(txt) if os.path.exists(txt) else {"largura": 320, "altura": 240}
-            img = isp.le_raw(caminho, int(meta["largura"]), int(meta["altura"]))
-            ax.imshow(img, cmap="gray", vmin=0, vmax=255)
-            self.botao_isp.setEnabled(True)
-        else:
-            ax.imshow(matplotlib.image.imread(caminho))
-            self.botao_isp.setEnabled(False)
-        ax.set_title(os.path.basename(caminho), fontsize=8)
-        self.canvas.draw()
+        self.janela.aba_camera.mostra_foto(caminho)
         self.janela.status(f"Foto recebida: {os.path.basename(caminho)}")
 
     def manda_para_isp(self):
@@ -1134,8 +1154,23 @@ class AbaCamera(QWidget):
         self.estado.setWordWrap(True)
         self.botao_conectar = botao("Conectar à placa", self.conecta, principal=True)
         lado.addWidget(caixa("Conexão", self.estado, self.botao_conectar,
-                             dica("Usa o mesmo monitor serial da aba Placa (uma porta COM "
+                             dica("Usa a mesma conexão da aba Diagnóstico (uma porta COM "
                                   "só pode ser aberta por um programa).")))
+
+        self.figura_foto = Figure(figsize=(2.6, 1.8), layout="constrained")
+        self.canvas_foto = FigureCanvasQTAgg(self.figura_foto)
+        self.canvas_foto.setMinimumHeight(145)
+        self.botao_isp_pc = botao("Abrir RAW no ISP e analisar", self.placa.manda_para_isp)
+        self.botao_isp_pc.setEnabled(False)
+        lado.addWidget(caixa(
+            "Captura",
+            botao("Capturar RAW", lambda: self.placa.foto(False), principal=True),
+            botao("Capturar com ISP da placa", lambda: self.placa.foto(True)),
+            self.canvas_foto,
+            self.botao_isp_pc,
+            botao("Abrir pasta de capturas", self.placa.abre_pasta),
+            dica("RAW permite analisar as etapas no PC. A foto com ISP mostra o resultado "
+                 "processado pelo hardware.")))
 
         self.slot = QSpinBox()
         self.slot.setRange(0, 255)
@@ -1152,7 +1187,7 @@ class AbaCamera(QWidget):
             botao("Listar fotos (LISTA)", lambda: self.placa.envia("LISTA")),
             botao("Baixar a foto da galeria / a última", lambda: self.placa.pede_foto("SLOT")),
             slot_w,
-            dica("A foto vem pelo USB e vai para capturas/ (aparece na aba Placa).")))
+            dica("A foto vem pelo USB, aparece acima e é salva em capturas/.")))
 
         self.zoom = QComboBox()
         self.zoom.addItems(["2x", "3x", "4x"])
@@ -1170,8 +1205,7 @@ class AbaCamera(QWidget):
 
         lado_w = QWidget()
         lado_w.setLayout(lado)
-        lado_w.setFixedWidth(320)
-        raiz.addWidget(lado_w)
+        raiz.addWidget(painel_rolavel(lado_w, 330))
 
         # atalhos de teclado (só com esta aba aberta)
         for tecla, acao in ((Qt.Key.Key_Space, lambda: self.tecla("K1")),
@@ -1243,6 +1277,23 @@ class AbaCamera(QWidget):
                                  Qt.TransformationMode.FastTransformation).save(nome)
         self.janela.status(f"Tela salva em {nome}")
 
+    def mostra_foto(self, caminho):
+        """Mostra na tela de Captura a imagem recebida pelo monitor serial."""
+        self.figura_foto.clear()
+        ax = self.figura_foto.add_subplot(111)
+        ax.axis("off")
+        if caminho.lower().endswith(".raw"):
+            txt = os.path.splitext(caminho)[0] + ".txt"
+            meta = isp.le_meta(txt) if os.path.exists(txt) else {"largura": 320, "altura": 240}
+            img = isp.le_raw(caminho, int(meta["largura"]), int(meta["altura"]))
+            ax.imshow(img, cmap="gray", vmin=0, vmax=255)
+            self.botao_isp_pc.setEnabled(True)
+        else:
+            ax.imshow(matplotlib.image.imread(caminho))
+            self.botao_isp_pc.setEnabled(False)
+        ax.set_title(os.path.basename(caminho), fontsize=8)
+        self.canvas_foto.draw()
+
     # ------------------------------------------------------------ estado
     def _atualiza_estado(self):
         conectado = self.placa.monitor is not None
@@ -1276,9 +1327,9 @@ class Janela(QMainWindow):
         self.aba_isp = AbaISP(self)
         self.aba_placa = AbaPlaca(self)
         self.aba_camera = AbaCamera(self)
-        self.abas.addTab(self.aba_isp, "ISP no PC")
-        self.abas.addTab(self.aba_placa, "Placa")
-        self.abas.addTab(self.aba_camera, "Câmera (tela simulada)")
+        self.abas.addTab(self.aba_isp, "ISP e análise")
+        self.abas.addTab(self.aba_camera, "Captura")
+        self.abas.addTab(self.aba_placa, "Diagnóstico")
         self.setCentralWidget(self.abas)
         self.status("Pronto")
 
